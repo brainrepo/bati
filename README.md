@@ -28,6 +28,17 @@ go build -o bati .                # from source
 
 No third-party dependencies: `bati` runs `git` and `docker`.
 
+### Try it with the example app
+
+`example/` is a small Express app with Postgres, Redis and an uploads bind mount. `bati` needs the compose project at the root of its own git repo, so copy it out first:
+
+```sh
+cp -r example ~/example && cd ~/example
+git init -q && git add -A && git commit -qm init
+docker compose up -d
+bati new . feat-a
+```
+
 ## Usage
 
 ### Create a worktree

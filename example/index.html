@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Uploads</title>
+<h1>Uploads</h1>
+<form method="post" action="/upload" enctype="multipart/form-data">
+  <input type="file" name="file" required>
+  <button>Upload</button>
+</form>
+<ul id="list"></ul>
+<script>
+  fetch('/files').then(r => r.json()).then(files => {
+    for (const f of files) {
+      const a = document.createElement('a')
+      a.href = `/files/${f.id}`
+      a.textContent = `${f.name} (${f.size} bytes)` // textContent = no XSS from filenames
+      const li = document.createElement('li')
+      li.append(a)
+      document.getElementById('list').append(li)
+    }
+  })
+</script>

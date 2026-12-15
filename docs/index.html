@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>bati — how it works</title>
+<meta name="description" content="Top-down walkthrough of bati: git worktrees with their own isolated Docker Compose stack.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%230f1613'/%3E%3Cpath d='M14 22h36M14 32h36M14 42h36' stroke='%23e3a647' stroke-width='5' stroke-linecap='round'/%3E%3Ccircle cx='46' cy='42' r='6' fill='%2374c495'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* ============ THEME ============ */
+  :root {
+    --font-body: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+    --font-mono: 'IBM Plex Mono', 'SF Mono', Consolas, monospace;
+
+    --bg: #f4f2ea;
+    --surface: #fffdf6;
+    --surface2: #ebe9df;
+    --border: rgba(30, 45, 38, 0.13);
+    --text: #1b2923;
+    --text-dim: #55675e;
+
+    --accent: #a8620c;
+    --accent-dim: rgba(168, 98, 12, 0.10);
+    --sage: #2d7a52;
+    --sage-dim: rgba(45, 122, 82, 0.10);
+    --blue: #2a659a;
+    --blue-dim: rgba(42, 101, 154, 0.10);
+    --danger: #b0412c;
+    --danger-dim: rgba(176, 65, 44, 0.09);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1613;
+      --surface: #16201c;
+      --surface2: #1d2924;
+      --border: rgba(210, 235, 220, 0.10);
+      --text: #dbe7e0;
+      --text-dim: #91a89d;
+
+      --accent: #e3a647;
+      --accent-dim: rgba(227, 166, 71, 0.13);
+      --sage: #74c495;
+      --sage-dim: rgba(116, 196, 149, 0.12);
+      --blue: #7cb0de;
+      --blue-dim: rgba(124, 176, 222, 0.12);
+      --danger: #e7735e;
+      --danger-dim: rgba(231, 115, 94, 0.12);
+    }
+  }
+
+  /* ============ BASE ============ */
+  html { font-size: 17px; scroll-behavior: smooth; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-body);
+    line-height: 1.65;
+    padding: 2.4rem;
+  }
+  code, pre, kbd { font-family: var(--font-mono); }
+  p code, li code, td code, figcaption code, .callout code, h3 code, h2 code {
+    font-size: 0.86em;
+    background: var(--accent-dim);
+    color: var(--accent);
+    padding: 0.06em 0.36em;
+    border-radius: 3px;
+    overflow-wrap: anywhere;
+  }
+  a { color: var(--blue); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+  /* ============ LAYOUT + TOC ============ */
+  .wrap {
+    max-width: 1280px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: 190px 1fr;
+    gap: 0 3rem;
+  }
+  .main { min-width: 0; max-width: 900px; }
+
+  .toc {
+    position: sticky; top: 1.4rem; align-self: start;
+    padding: 0.8rem 0; grid-row: 1 / -1;
+    max-height: calc(100dvh - 2.8rem); overflow-y: auto;
+  }
+  .toc-title {
+    font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.14em; color: var(--text-dim);
+    padding-bottom: 0.6rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--border);
+  }
+  .toc a {
+    display: block; font-size: 0.8rem; color: var(--text-dim); text-decoration: none;
+    padding: 0.25rem 0.5rem; border-left: 2px solid transparent; border-radius: 0 4px 4px 0;
+    line-height: 1.4; margin-bottom: 1px; transition: color .15s, background .15s;
+  }
+  .toc a:hover { color: var(--text); background: var(--surface2); }
+  .toc a.active { color: var(--text); border-left-color: var(--accent); }
+  .toc a.sub { padding-left: 1.2rem; font-size: 0.74rem; }
+
+  /* ============ TYPE ============ */
+  .eyebrow {
+    font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.12em;
+    text-transform: uppercase; color: var(--accent);
+  }
+  h1 {
+    font-size: 2.6rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em;
+    margin: 0.3rem 0 0.8rem; text-wrap: balance;
+  }
+  h1 code { font-size: 0.9em; color: var(--accent); }
+  .lede { font-size: 1.12rem; color: var(--text-dim); max-width: 62ch; }
+
+  .sec-head {
+    margin: 4rem 0 1.2rem; padding-top: 1.4rem; border-top: 1px solid var(--border);
+    scroll-margin-top: 1rem;
+  }
+  .sec-head .num { font-family: var(--font-mono); font-size: 0.78rem; color: var(--accent); letter-spacing: 0.08em; }
+  h2 { font-size: 1.7rem; line-height: 1.2; letter-spacing: -0.01em; text-wrap: balance; }
+  h3 { font-size: 1.15rem; margin: 2.2rem 0 0.6rem; text-wrap: balance; scroll-margin-top: 1rem; }
+  h3 .ref { font-family: var(--font-mono); font-size: 0.72rem; font-weight: 400; color: var(--text-dim); margin-left: 0.4rem; }
+  p, ul, ol { max-width: 68ch; margin-bottom: 0.9rem; }
+  ul, ol { padding-left: 1.3rem; }
+  li { margin-bottom: 0.35rem; }
+  strong { font-weight: 600; }
+
+  /* ============ BLOCKS ============ */
+  .tldr {
+    margin: 2rem 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0.8rem;
+  }
+  .tldr div {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.9rem 1rem; min-width: 0;
+  }
+  .tldr b { display: block; font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--sage); margin-bottom: 0.25rem; font-weight: 600; }
+  .tldr span { font-size: 0.92rem; }
+
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.4rem 0; }
+  .compare > div { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1rem 1.1rem; min-width: 0; }
+  .compare h4 { font-family: var(--font-mono); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 0.6rem; }
+  .compare .bad h4 { color: var(--danger); }
+  .compare .good h4 { color: var(--sage); }
+  .compare pre { font-size: 0.78rem; line-height: 1.55; white-space: pre; overflow-x: auto; color: var(--text); }
+
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0.8rem; margin: 1.2rem 0; }
+  .ve-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.9rem 1rem; min-width: 0; }
+  .ve-card .file { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 600; color: var(--accent); }
+  .ve-card .role { font-size: 0.88rem; margin: 0.2rem 0 0.4rem; }
+  .ve-card .fns { font-family: var(--font-mono); font-size: 0.74rem; color: var(--text-dim); overflow-wrap: anywhere; }
+
+  .steps { list-style: none; padding: 0; counter-reset: step; max-width: none; }
+  .steps > li {
+    counter-increment: step; position: relative; padding: 0.9rem 1rem 0.9rem 3.2rem;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.6rem;
+  }
+  .steps > li::before {
+    content: counter(step, upper-alpha); position: absolute; left: 1rem; top: 0.85rem;
+    font-family: var(--font-mono); font-weight: 600; font-size: 0.95rem; color: var(--accent);
+    width: 1.5rem; height: 1.5rem; border: 1px solid var(--accent); border-radius: 4px;
+    display: grid; place-items: center; line-height: 1;
+  }
+  .steps .t { font-weight: 600; }
+  .steps .ref { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-dim); margin-left: 0.4rem; }
+  .steps p { margin: 0.3rem 0 0; font-size: 0.94rem; }
+
+  pre.code {
+    background: var(--surface2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.9rem 1rem; font-size: 0.8rem; line-height: 1.6; overflow-x: auto; margin: 0.8rem 0 1.1rem;
+    max-width: 100%;
+  }
+  pre.code .c { color: var(--text-dim); }
+  pre.code .k { color: var(--accent); }
+  pre.code .s { color: var(--sage); }
+  .code-label { font-family: var(--font-mono); font-size: 0.72rem; color: var(--text-dim); margin-bottom: -0.5rem; }
+
+  .callout {
+    background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--blue);
+    border-radius: 0 8px 8px 0; padding: 0.9rem 1.1rem; margin: 1.1rem 0; max-width: 72ch; font-size: 0.95rem;
+  }
+  .callout.why { border-left-color: var(--sage); }
+  .callout.warn { border-left-color: var(--danger); }
+  .callout .lbl { font-family: var(--font-mono); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; display: block; margin-bottom: 0.2rem; }
+  .callout.why .lbl { color: var(--sage); }
+  .callout.warn .lbl { color: var(--danger); }
+  .callout .lbl.info { color: var(--blue); }
+  .callout p:last-child { margin-bottom: 0; }
+
+  .table-wrap { overflow-x: auto; margin: 1rem 0 1.3rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 0.86rem; }
+  caption { text-align: left; font-size: 0.8rem; color: var(--text-dim); padding: 0.6rem 0.9rem 0; caption-side: top; }
+  th, td { text-align: left; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  th { font-family: var(--font-mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-dim); font-weight: 500; }
+  tr:last-child td { border-bottom: none; }
+  td.num { font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 0.82rem; }
+  .pill { display: inline-block; font-family: var(--font-mono); font-size: 0.7rem; padding: 0.05rem 0.45rem; border-radius: 99px; white-space: nowrap; }
+  .pill.copy { background: var(--sage-dim); color: var(--sage); }
+  .pill.skip { background: var(--surface2); color: var(--text-dim); }
+  .pill.warn { background: var(--danger-dim); color: var(--danger); }
+  .pill.vol { background: var(--blue-dim); color: var(--blue); }
+
+  details { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin: 0.8rem 0; }
+  details summary { cursor: pointer; padding: 0.7rem 1rem; font-weight: 500; font-size: 0.93rem; }
+  details > div { padding: 0 1rem 0.8rem; }
+
+  /* ============ DIAGRAMS ============ */
+  figure { margin: 1.4rem 0 1.6rem; }
+  figcaption { font-size: 0.86rem; color: var(--text-dim); margin-top: 0.5rem; max-width: 72ch; }
+  figcaption b { color: var(--text); font-weight: 600; }
+  .diagram-shell { position: relative; }
+  .diagram-shell__hint { font-family: var(--font-mono); font-size: 0.7rem; color: var(--text-dim); margin-bottom: 0.4rem; opacity: 0.8; }
+  .mermaid-wrap {
+    position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; min-height: 360px; cursor: grab;
+  }
+  .mermaid-wrap.is-panning { cursor: grabbing; user-select: none; }
+  .zoom-controls {
+    position: absolute; top: 8px; right: 8px; display: flex; gap: 2px; z-index: 10;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px; align-items: center;
+  }
+  .zoom-controls button {
+    width: 28px; height: 28px; border: none; background: transparent; color: var(--text-dim);
+    font-family: var(--font-mono); font-size: 0.8rem; cursor: pointer; border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .zoom-controls button:hover { background: var(--surface2); color: var(--text); }
+  .zoom-label { font-family: var(--font-mono); font-size: 0.66rem; color: var(--text-dim); padding: 0 6px; white-space: nowrap; }
+  .mermaid-viewport { position: relative; overflow: hidden; width: 100%; height: 100%; min-height: 300px; }
+  .mermaid-canvas { position: absolute; top: 0; left: 0; }
+  .mermaid .nodeLabel { font-family: var(--font-body) !important; font-size: 15px !important; }
+
+
+  /* ============ MOTION ============ */
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .animate { animation: fadeUp .4s ease-out both; animation-delay: calc(var(--i, 0) * .06s); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; }
+    html { scroll-behavior: auto; }
+  }
+
+  /* ============ RESPONSIVE ============ */
+  @media (max-width: 1000px) {
+    body { padding: 0 1.2rem 2rem; }
+    .wrap { grid-template-columns: 1fr; }
+    .toc {
+      position: sticky; top: 0; z-index: 200; max-height: none; display: flex; gap: 4px; align-items: center;
+      overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--border);
+      padding: 0.6rem 1.2rem; margin: 0 -1.2rem; grid-row: auto;
+    }
+    .toc::-webkit-scrollbar { display: none; }
+    .toc-title { display: none; }
+    .toc a { white-space: nowrap; flex-shrink: 0; border-left: none; border-bottom: 2px solid transparent; border-radius: 4px 4px 0 0; padding: 0.35rem 0.6rem; font-size: 0.72rem; }
+    .toc a.sub { display: none; }
+    .toc a.active { border-bottom-color: var(--accent); background: var(--surface); }
+    .main { padding-top: 1.4rem; }
+    .sec-head, h3 { scroll-margin-top: 3.4rem; }
+    h1 { font-size: 1.9rem; }
+    .compare { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="toc" id="toc" aria-label="Contents">
+  <div class="toc-title">Contents</div>
+  <a href="#s1">1. Problem and idea</a>
+  <a href="#s2">2. Architecture</a>
+  <a href="#s3">3. The bati new flow</a>
+  <a href="#s4">4. Key mechanisms</a>
+  <a href="#s4-1" class="sub">4.1 Reading compose</a>
+  <a href="#s4-2" class="sub">4.2 Source volumes</a>
+  <a href="#s4-3" class="sub">4.3 Ports (FNV)</a>
+  <a href="#s4-4" class="sub">4.4 Override file</a>
+  <a href="#s4-5" class="sub">4.5 Pairing</a>
+  <a href="#s4-6" class="sub">4.6 Ignored binds</a>
+  <a href="#s4-7" class="sub">4.7 Snapshot</a>
+  <a href="#s4-8" class="sub">4.8 Utilities</a>
+  <a href="#s5">5. bati rm / ports</a>
+  <a href="#s6">6. Tests</a>
+  <a href="#s7">7. Limitations</a>
+</nav>
+
+<div class="main">
+
+<header class="animate" style="--i:0">
+  <div class="eyebrow">Go · ~600 lines · zero dependencies · drives git and docker · <a href="https://github.com/brainrepo/bati">github.com/brainrepo/bati</a></div>
+  <h1><code>bati</code>: a git worktree with its own Docker Compose stack</h1>
+  <p class="lede">A top-down walkthrough: first the problem, then the shape of the program, then the <code>bati new</code> flow step by step, then every mechanism in detail with file:line references.</p>
+</header>
+
+<div class="tldr animate" style="--i:1">
+  <div><b>Problem</b><span>Several agents in several worktrees share the same Postgres, Redis and uploads folder, and overwrite each other's data.</span></div>
+  <div><b>Idea</b><span>The new worktree gets a Compose project of its own: name, ports, volumes, and data copied from the source.</span></div>
+  <div><b>Lever</b><span>One generated file, <code>docker-compose.override.yml</code>, which Compose loads automatically.</span></div>
+  <div><b>Copy</b><span>A throwaway <code>alpine</code> container running <code>cp -a</code>, with the source services stopped.</span></div>
+</div>
+
+<!-- ======================= 1 ======================= -->
+<div class="sec-head" id="s1"><div class="num">01</div><h2>The problem and the idea</h2></div>
+
+<p>A <strong>git worktree</strong> gives each agent a separate copy of the <em>code</em>. Docker Compose, though, identifies a stack by its <strong>project name</strong> (the folder name by default) and publishes fixed ports on the host. Two worktrees running <code>docker compose up</code> either fight over the same ports (5432, 6379, 3000) or, with the same project name, share the same volumes.</p>
+
+<div class="compare">
+  <div class="bad">
+    <h4>Without bati</h4>
+<pre>example/          ─┐
+example-feat-a/   ─┼─▶ postgres :5432  (same DB)
+example-feat-b/   ─┘    redis    :6379
+                        ./uploads  (files missing
+                         in worktrees: gitignored)</pre>
+  </div>
+  <div class="good">
+    <h4>With bati</h4>
+<pre>example/        ─▶ project example
+                    :5432 :6379 :3000
+example-feat-a/ ─▶ project example-feat-a
+                    :45549 :48200 :41768
+                    volumes = copy of example
+                    uploads = copy of example</pre>
+  </div>
+</div>
+
+<p>Truly isolating a stack takes four things, and <code>bati</code> provides all of them:</p>
+<ol>
+  <li><strong>Its own project name</strong> → Compose creates networks, containers and volumes with a different prefix (<code>example-feat-a_pgdata</code> instead of <code>example_pgdata</code>).</li>
+  <li><strong>Its own host ports</strong> → the stacks can run side by side.</li>
+  <li><strong>Copied volumes</strong> → the agent starts with the same data as the source, not an empty DB. Including <em>anonymous</em> volumes (e.g. Redis <code>/data</code>, declared by the image).</li>
+  <li><strong>Copied git-ignored bind-mount data</strong> → <code>git worktree add</code> only brings tracked files; <code>./uploads/*</code>, <code>./data/pg</code>, <code>.env.local</code> would be left behind.</li>
+</ol>
+
+<div class="callout why">
+  <span class="lbl">Core choice</span>
+  <p>Agents in the worktree don't need to know anything about <code>bati</code>: they run the usual <code>docker compose up</code> / <code>watch</code>. The whole difference lives in an override file that Compose merges automatically. Inside the project network, service names (<code>postgres</code>, <code>redis</code>) stay the same, so <code>DATABASE_URL: postgres://app:app@postgres:5432/app</code> works unchanged. Only processes <em>on the host</em> need the remapped ports.</p>
+</div>
+
+<!-- ======================= 2 ======================= -->
+<div class="sec-head" id="s2"><div class="num">02</div><h2>Architecture: three commands, one package</h2></div>
+
+<p>A single <code>package main</code>, no external libraries (<code>go.mod</code> has just <code>module bati</code> / <code>go 1.26</code>). All the "hard" work is delegated to <code>git</code> and <code>docker</code> through <code>os/exec</code>. In particular, <code>bati</code> <strong>does not parse YAML</strong>: it asks Compose for the fully resolved configuration as JSON.</p>
+
+<figure>
+  <section class="diagram-shell" role="img" aria-label="Call graph: main dispatches to cmdNew, cmdRm and cmdPorts, which use helpers in compose.go, ports.go and util.go and finally invoke the git and docker CLIs.">
+    <p class="diagram-shell__hint">Ctrl/Cmd + wheel to zoom · drag to pan · double-click to fit</p>
+    <div class="mermaid-wrap">
+      <div class="zoom-controls">
+        <button type="button" data-action="zoom-in" title="Zoom in">+</button>
+        <button type="button" data-action="zoom-out" title="Zoom out">&minus;</button>
+        <button type="button" data-action="zoom-fit" title="Fit">&#8634;</button>
+        <button type="button" data-action="zoom-one" title="1:1 zoom">1:1</button>
+        <button type="button" data-action="zoom-expand" title="Open full size">&#x26F6;</button>
+        <span class="zoom-label">Loading…</span>
+      </div>
+      <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+    </div>
+    <script type="text/plain" class="diagram-source">
+flowchart TD
+  U["terminal<br/>bati new | rm | ports"] -->|"os.Args"| M["main.go<br/>switch on command"]
+  M -->|"new src branch"| N["cmdNew<br/>new.go"]
+  M -->|"rm worktree"| R["cmdRm<br/>rm.go"]
+  M -->|"ports worktree"| P["cmdPorts<br/>ports.go"]
+  N -->|"reads config + volumes"| C["composeConfig · sourceVolumes<br/>ignoredUnder · renderOverride<br/>compose.go"]
+  N -->|"picks ports"| PP["usedPorts · pickPort · isFree<br/>ports.go"]
+  N -->|"copies data"| S["snapshot · placeholder<br/>new.go"]
+  N -->|"excludes override"| X["excludeFile · slugify<br/>util.go"]
+  P -->|"reads config"| C
+  C -->|"run()"| D[("docker CLI")]
+  S -->|"runLoud()"| D
+  R -->|"compose down -v"| D
+  N -->|"worktree add"| G[("git CLI")]
+  R -->|"worktree remove"| G
+  PP -->|"worktree list"| G
+  C -->|"status --ignored"| G
+    </script>
+  </section>
+  <figcaption><b>Everything goes through two functions, <code>run</code> and <code>runLoud</code>.</b> The three commands are orchestrators; the only "clever" code is the mapping logic (ports, volumes, paths) between the source configuration and the worktree's.</figcaption>
+</figure>
+
+<div class="grid-cards">
+  <div class="ve-card"><div class="file">main.go</div><div class="role">Entry point. A <code>switch</code> on <code>os.Args</code>; prints <code>bati: &lt;error&gt;</code> and exits 1.</div><div class="fns">main</div></div>
+  <div class="ve-card"><div class="file">new.go</div><div class="role">Orchestrator for <code>bati new</code>: the heart of the project.</div><div class="fns">cmdNew · snapshot · placeholder</div></div>
+  <div class="ve-card"><div class="file">compose.go</div><div class="role">Minimal model of the Compose config, plus everything that reads or writes it.</div><div class="fns">composeCfg · svcOverride · composeConfig · sourceVolumes · ignoredUnder · renderPort · renderOverride · findComposeFile</div></div>
+  <div class="ve-card"><div class="file">ports.go</div><div class="role">Deterministic host port allocation and the <code>ports</code> command.</div><div class="fns">cmdPorts · usedPorts · pickPort · isFree · publishedRe</div></div>
+  <div class="ve-card"><div class="file">rm.go</div><div class="role">Tears down the stack and removes the worktree, with two safeguards.</div><div class="fns">cmdRm</div></div>
+  <div class="ve-card"><div class="file">util.go</div><div class="role">Running commands, valid names, git exclusion.</div><div class="fns">run · runLoud · slugify · excludeFile</div></div>
+</div>
+
+<!-- ======================= 3 ======================= -->
+<div class="sec-head" id="s3"><div class="num">03</div><h2>The <code>bati new &lt;source&gt; &lt;branch&gt;</code> flow</h2></div>
+
+<p><code>cmdNew</code> (<code>new.go:13-164</code>) is a linear sequence: any step that fails returns its error and stops. The key point is that the Compose configuration is read <strong>twice</strong>: first the source's, then the worktree's <em>after</em> the override has been written. The second read tells <code>bati</code> what Compose will call the new volumes and paths.</p>
+
+<figure>
+  <section class="diagram-shell" role="img" aria-label="bati new flow: analyse the source, create the worktree, compute and write the override, re-read the worktree config, pair volumes, compose create, snapshot and summary.">
+    <p class="diagram-shell__hint">Ctrl/Cmd + wheel to zoom · drag to pan · double-click to fit</p>
+    <div class="mermaid-wrap">
+      <div class="zoom-controls">
+        <button type="button" data-action="zoom-in" title="Zoom in">+</button>
+        <button type="button" data-action="zoom-out" title="Zoom out">&minus;</button>
+        <button type="button" data-action="zoom-fit" title="Fit">&#8634;</button>
+        <button type="button" data-action="zoom-one" title="1:1 zoom">1:1</button>
+        <button type="button" data-action="zoom-expand" title="Open full size">&#x26F6;</button>
+        <span class="zoom-label">Loading…</span>
+      </div>
+      <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+    </div>
+    <script type="text/plain" class="diagram-source">
+flowchart TD
+  A["A · git rev-parse --show-toplevel<br/>source repo root"] -->|"src"| B["composeConfig(src)<br/>docker compose config --format json"]
+  B -->|"scfg"| C["sourceVolumes<br/>service → mount → real volume"]
+  B -->|"scfg"| D["usedPorts<br/>source ports + sibling overrides"]
+  C --> E["B · git worktree add ../repo-branch -b branch<br/>+ copy .env"]
+  D --> E
+  E -->|"for each service"| F["C · pickPort for each published port<br/>anonymous volumes → named volumes"]
+  F -->|"overrides, extraVols"| G["D · write docker-compose.override.yml<br/>and add it to .git/info/exclude"]
+  G -->|"Compose now sees the new project"| H["E · composeConfig(dst)"]
+  H -->|"shared key: service + mount"| I["pairs dst ← src<br/>+ stateful services"]
+  I --> J["F · placeholders for bind paths"]
+  J --> K["G · docker compose create<br/>volumes, networks, images"]
+  K --> L["H · snapshot<br/>stop → cp -a → start"]
+  L --> M["I · print worktree, project, ports"]
+    </script>
+  </section>
+  <figcaption><b>Letters A–I match the steps below.</b> The override is written before <code>compose create</code>, so Compose creates the right volumes straight away; the copy happens afterwards, into volumes that already exist.</figcaption>
+</figure>
+
+<ol class="steps">
+  <li><span class="t">Analyse the source</span><span class="ref">new.go:14-29</span>
+    <p>Resolves the repo root (so you can pass any subfolder, or another worktree, as the source). Reads the resolved Compose config, finds which real Docker volumes sit behind each mount (<code>sourceVolumes</code>) and collects the ports already taken (<code>usedPorts</code>). All of this before touching the disk.</p></li>
+  <li><span class="t">Create the worktree</span><span class="ref">new.go:31-41</span>
+    <p><code>project = slugify(base(src) + "-" + branch)</code> → e.g. <code>example-feat-a</code>. The folder is a sibling of the source: <code>../example-feat-a</code>. Then <code>git worktree add dst -b branch</code>. If there is a <code>.env</code>, it is copied with mode <code>0600</code>: it's usually gitignored, but Compose needs it to interpolate <code>${VAR}</code>.</p></li>
+  <li><span class="t">Compute per-service overrides</span><span class="ref">new.go:43-76</span>
+    <p>For each port with a non-empty <code>published</code>: rejects ranges, picks a port with <code>pickPort("project/svc/target")</code> and renders it as <code>ip:host:container/proto</code>. Ports without <code>published</code> (ephemeral) stay as they are: Docker picks a free one, no clash possible. Then it compares the mounts declared in the config with the ones found in <code>srcVols</code>: a mount present in the containers but not declared is an <strong>anonymous volume</strong>, and gets a named volume <code>bati_&lt;svc&gt;_&lt;n&gt;</code>.</p></li>
+  <li><span class="t">Write the override</span><span class="ref">new.go:77-93</span>
+    <p>Finds the compose file (<code>compose.yaml</code> … <code>docker-compose.yml</code>) and derives the override name with the same extension (<code>docker-compose.override.yml</code>). If it already exists, it stops: no merging. Writes the file and adds it to <code>.git/info/exclude</code>, so no agent commits it.</p></li>
+  <li><span class="t">Pair source and destination</span><span class="ref">new.go:95-136</span>
+    <p>Re-reads the config from the worktree: it now includes the override, so it has the new <code>name:</code> and the new volumes. For each mount it builds <code>pairs[dst] = src</code> (volume names or absolute paths) and the <code>stateful</code> list of services to stop during the copy. Details in <a href="#s4-5">4.5</a>.</p></li>
+  <li><span class="t">Create bind placeholders</span><span class="ref">new.go:138-146</span>
+    <p>For each destination that is a host path, creates an empty folder or file of the same kind as the source. Otherwise Docker, finding the path missing, would <em>always create it as a folder</em>, even when it should be a file like <code>.env.local</code>.</p></li>
+  <li><span class="t"><code>docker compose create</code></span><span class="ref">new.go:148</span>
+    <p>Compose creates volumes, networks and containers (and builds images) without starting them. That way the destination volumes exist with Compose's own labels, instead of being created by hand by <code>bati</code>.</p></li>
+  <li><span class="t">Snapshot</span><span class="ref">new.go:151, 168-204</span>
+    <p>Stops the running stateful source services, copies each pair with an alpine container, restarts them with a <code>defer</code>. Details in <a href="#s4-7">4.7</a>.</p></li>
+  <li><span class="t">Summary</span><span class="ref">new.go:155-162</span>
+    <p>Prints the worktree path, project name and ports, sorted by service, plus the command to run next.</p></li>
+</ol>
+
+<!-- ======================= 4 ======================= -->
+<div class="sec-head" id="s4"><div class="num">04</div><h2>Key mechanisms, one by one</h2></div>
+
+<h3 id="s4-1">4.1 Reading Compose without parsing YAML <span class="ref">compose.go:14-49</span></h3>
+<p><code>composeConfig(dir)</code> runs <code>docker compose config --format json</code> in the folder and <code>json.Unmarshal</code>s the result into <code>composeCfg</code>, a struct that declares <strong>only the fields it uses</strong>: per service, <code>ports</code> (host_ip, target, published, protocol) and <code>volumes</code> (type, source, target, read_only), plus top-level volumes (name, external).</p>
+<p>This hands all the work to Compose: interpolating <code>${POSTGRES_PORT:-5432}</code>, merging any overrides, normalising short syntax like <code>"127.0.0.1:5432:5432"</code> into long form, resolving relative bind paths to absolute ones, and real volume names with the project prefix (<code>pgdata</code> → <code>example_pgdata</code>).</p>
+<div class="callout why"><span class="lbl">Why it matters</span><p>Every piece of data <code>bati</code> sees is already what Compose will actually use. There is no second YAML interpreter that could drift from Compose's real behaviour.</p></div>
+
+<h3 id="s4-2">4.2 Finding the source's real volumes <span class="ref">compose.go:51-100</span></h3>
+<p><code>sourceVolumes</code> returns <code>map[service]map[mountTarget]volumeName</code>, from two sources:</p>
+<ol>
+  <li><strong>Declared volumes</strong>, from the config: for each <code>type: volume</code> mount with a non-empty <code>source</code>, the real name is <code>cfg.Volumes[source].Name</code>.</li>
+  <li><strong>Anonymous volumes</strong>, from existing containers: <code>docker compose ps -a -q</code> → <code>docker inspect</code> → for each volume-type entry in <code>Mounts[]</code>, the service comes from the <code>com.docker.compose.service</code> label. This finds, for example, the hash-named volume behind Redis <code>/data</code>, which isn't in the compose file because the image's <code>VOLUME</code> declares it.</li>
+</ol>
+<p><code>external: true</code> volumes are skipped by the <code>set</code> closure: they are shared by definition. If the source has never created containers, the second source is empty and there is nothing anonymous to copy, which is consistent.</p>
+
+<h3 id="s4-3">4.3 Port allocation: FNV hash + linear probing <span class="ref">ports.go:33-94</span></h3>
+<p><code>pickPort(seed, used)</code> computes FNV-32a of the string <code>project/service/container-port</code>, reduces it modulo 20000 and adds 40000. If that port is taken it tries the next one (wrapping around inside the range) until all 20000 are exhausted.</p>
+<div class="table-wrap">
+  <table>
+    <caption>Actual values for <code>bati new example feat-a</code>, matching the output shown in the README</caption>
+    <thead><tr><th>seed</th><th>FNV-32a</th><th>% 20000</th><th>host port</th></tr></thead>
+    <tbody>
+      <tr><td><code>example-feat-a/app/3000</code></td><td class="num">710421768</td><td class="num">1768</td><td class="num">41768</td></tr>
+      <tr><td><code>example-feat-a/postgres/5432</code></td><td class="num">4120645549</td><td class="num">5549</td><td class="num">45549</td></tr>
+      <tr><td><code>example-feat-a/redis/6379</code></td><td class="num">1527888200</td><td class="num">8200</td><td class="num">48200</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>A port is <strong>taken</strong> if either of these holds:</p>
+<ul>
+  <li>it is in the <code>used</code> map, built by <code>usedPorts</code> from the ports published by the source and those written in the override of <em>every</em> worktree (<code>git worktree list --porcelain</code> + glob <code>*compose.override.y*ml</code> + regex <code>publishedRe = (\d+):\d+/(?:tcp|udp)</code>). That way a stopped stack keeps its ports reserved;</li>
+  <li><code>isFree</code> fails: <code>net.Listen("tcp", "127.0.0.1:p")</code> errors because something is listening right now.</li>
+</ul>
+<p>Once it finds a port, <code>pickPort</code> marks it in <code>used</code>: two services of the same worktree can't get the same port even if their hashes collide.</p>
+<div class="callout why"><span class="lbl">Why a hash and not "first free port"</span><p><strong>Determinism</strong>: recreating the same branch gives back the same ports, so connection strings, bookmarks and agent configs stay valid. Putting the project name in the seed spreads different worktrees across different parts of the range and reduces collisions.</p></div>
+
+<h3 id="s4-4">4.4 The override file <span class="ref">compose.go:133-176</span></h3>
+<p><code>renderOverride</code> writes YAML by hand with a <code>strings.Builder</code>, no library. For the repo's example the result is:</p>
+<p class="code-label">example-feat-a/docker-compose.override.yml</p>
+<pre class="code"><span class="c"># generated by bati, do not commit</span>
+<span class="k">name:</span> example-feat-a
+<span class="k">services:</span>
+  <span class="s">"app"</span>:
+    <span class="k">ports: !override</span>
+      - <span class="s">"127.0.0.1:41768:3000/tcp"</span>
+  <span class="s">"postgres"</span>:
+    <span class="k">ports: !override</span>
+      - <span class="s">"127.0.0.1:45549:5432/tcp"</span>
+  <span class="s">"redis"</span>:
+    <span class="k">ports: !override</span>
+      - <span class="s">"127.0.0.1:48200:6379/tcp"</span>
+    <span class="k">volumes:</span>
+      - <span class="s">"bati_redis_0:/data"</span>   <span class="c"># only if the source already has a redis container</span>
+<span class="k">volumes:</span>
+  bati_redis_0: {}</pre>
+<ul>
+  <li><strong><code>name:</code></strong> is the line that isolates everything: new project, so new networks, new containers, volumes with a new prefix.</li>
+  <li><strong><code>!override</code></strong> (Compose ≥ 2.24) <em>replaces</em> the list. Without the tag Compose <em>merges</em> the base and override <code>ports</code> lists: the service would publish both 5432 and 45549 and clash with the source.</li>
+  <li><strong>The service's <code>volumes:</code></strong> has no <code>!override</code>, because a merge is exactly what's wanted here: Compose merges mounts by <code>target</code>, and the named volume takes the place of the anonymous one on <code>/data</code>.</li>
+  <li><code>strconv.Quote</code> on names and values avoids trouble with YAML special characters. If no service has overrides the <code>services:</code> block is omitted, because an empty <code>services:</code> is <code>null</code> and Compose rejects it.</li>
+</ul>
+<p>The format written here (<code>host:container/proto</code>) is exactly what <code>publishedRe</code> reads back in <code>usedPorts</code>. The <code>TestRenderOverrideRoundTripsPorts</code> test pins down this write/read contract.</p>
+
+<h3 id="s4-5">4.5 Pairing source and destination <span class="ref">new.go:95-136</span></h3>
+<p>This is the central trick. Source and worktree have different volume names, but they share the <strong>(service, mount target)</strong> pair. So:</p>
+<ul>
+  <li>destination = <code>dcfg.Volumes[v.Source].Name</code> from the worktree's config (e.g. <code>example-feat-a_pgdata</code>);</li>
+  <li>source = <code>srcVols[svc][v.Target]</code> (e.g. <code>example_pgdata</code>).</li>
+</ul>
+<div class="table-wrap">
+  <table>
+    <caption>The pairs produced by the repo's example</caption>
+    <thead><tr><th>service</th><th>mount</th><th>source</th><th>destination</th><th>kind</th></tr></thead>
+    <tbody>
+      <tr><td>postgres</td><td><code>/var/lib/postgresql/data</code></td><td><code>example_pgdata</code></td><td><code>example-feat-a_pgdata</code></td><td><span class="pill vol">declared volume</span></td></tr>
+      <tr><td>redis</td><td><code>/data</code></td><td>anonymous volume (hash)</td><td><code>example-feat-a_bati_redis_0</code></td><td><span class="pill vol">anonymous → named</span></td></tr>
+      <tr><td>app</td><td><code>/app/uploads</code></td><td><code>…/example/uploads/&lt;file&gt;</code></td><td><code>…/example-feat-a/uploads/&lt;file&gt;</code></td><td><span class="pill copy">bind, ignored file</span></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>At the same time it builds <code>stateful</code>: the services that have at least one <em>writable</em> piece of data to copy. A <code>read_only</code> bind can't change during the copy, so there's no need to stop that service. <code>external</code> volumes produce a warning and are skipped.</p>
+
+<h3 id="s4-6">4.6 Bind mounts: copy only what git doesn't bring <span class="ref">compose.go:102-131</span></h3>
+<p><code>ignoredUnder(src, dst, bindSrc)</code> receives the bind path <em>already resolved in the worktree</em> (because it comes from <code>dcfg</code>) and turns it into a relative path. If it leaves the repo (<code>..</code>) it returns <code>inRepo=false</code>: binds like <code>/var/run/docker.sock</code> or <code>/srv/data</code> stay shared, with a warning if writable.</p>
+<p>Otherwise it runs <code>git status --porcelain -z --ignored -- &lt;rel&gt;</code> in the source and classifies each entry:</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>git status</th><th>example</th><th>what bati does</th><th>reason</th></tr></thead>
+    <tbody>
+      <tr><td>tracked</td><td><code>.:/app</code>, <code>nginx.conf</code></td><td><span class="pill skip">nothing</span></td><td>Already in the worktree thanks to git.</td></tr>
+      <tr><td><code>!!</code> ignored</td><td><code>uploads/*</code>, <code>data/db/</code>, <code>.env.local</code></td><td><span class="pill copy">copy</span></td><td>It's data: git doesn't put it in the worktree.</td></tr>
+      <tr><td><code>??</code> untracked</td><td><code>notes.md</code></td><td><span class="pill warn">warning</span></td><td>It's uncommitted work, not data. Add it to <code>.gitignore</code> if it is data.</td></tr>
+      <tr><td>outside repo</td><td><code>/var/run/docker.sock</code></td><td><span class="pill skip">shared</span></td><td>Doesn't belong to the repo.</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Details that matter: <code>-z</code> gives NUL-separated entries with no path quoting (spaces and odd characters are safe); git collapses fully ignored folders into a single entry (<code>data/</code>), so the whole folder is copied with one <code>cp</code>. If a folder also holds tracked files (like <code>uploads/.gitkeep</code>), git lists the individual ignored files.</p>
+
+<h3 id="s4-7">4.7 Snapshot: a consistent copy <span class="ref">new.go:166-223</span></h3>
+
+<figure>
+  <section class="diagram-shell" role="img" aria-label="Snapshot sequence diagram: bati stops the running source services, runs an alpine container that copies each pair with cp -a, then restarts the services.">
+    <p class="diagram-shell__hint">Ctrl/Cmd + wheel to zoom · drag to pan · double-click to fit</p>
+    <div class="mermaid-wrap">
+      <div class="zoom-controls">
+        <button type="button" data-action="zoom-in" title="Zoom in">+</button>
+        <button type="button" data-action="zoom-out" title="Zoom out">&minus;</button>
+        <button type="button" data-action="zoom-fit" title="Fit">&#8634;</button>
+        <button type="button" data-action="zoom-one" title="1:1 zoom">1:1</button>
+        <button type="button" data-action="zoom-expand" title="Open full size">&#x26F6;</button>
+        <span class="zoom-label">Loading…</span>
+      </div>
+      <div class="mermaid-viewport"><div class="mermaid mermaid-canvas"></div></div>
+    </div>
+    <script type="text/plain" class="diagram-source">
+sequenceDiagram
+  participant B as bati
+  participant S as source stack
+  participant A as alpine (--rm)
+  participant D as destination volume/path
+  B->>S: compose ps --services --status running
+  S-->>B: app, postgres, redis
+  B->>S: compose stop (only running stateful services)
+  Note over S: Postgres shuts down cleanly<br/>Redis writes its RDB file
+  loop for each pair dst ← src
+    B->>A: docker run -v src:/from:ro -v dst:/to alpine
+    A->>D: cp -a /from/. /to/  (folder or volume)
+    Note over A,D: for a single file:<br/>mount the parent folder, cp -a /from /to/name
+  end
+  B->>S: compose start (deferred, even if the copy fails)
+    </script>
+  </section>
+  <figcaption><b>The source is down only for as long as the copy takes.</b> The restart is in a <code>defer</code>, so it happens even when a <code>cp</code> fails; if the restart itself fails, a warning is printed without hiding the original error.</figcaption>
+</figure>
+
+<ul>
+  <li><strong>Why stop:</strong> copying Postgres's data folder while it writes produces a corrupt or inconsistent copy. On stop, Postgres checkpoints and Redis saves its RDB.</li>
+  <li><strong>Why in a container:</strong> the same code handles both volume names and host paths (<code>-v</code> accepts both), and <code>cp -a</code> running as root preserves the uid, gid and permissions written by containers. Postgres refuses to start unless its data dir has mode <code>0700</code> and the right owner, and a <code>cp</code> run from the host as a regular user wouldn't guarantee that. Also, on macOS volumes live inside Docker's VM and aren't reachable from the host.</li>
+  <li><strong>Source mounted <code>:ro</code></strong>: even with a bug, the copy can't modify the source.</li>
+  <li><strong>File vs folder</strong> (<code>new.go:194-198</code>): a single file can't be the target of <code>cp /from/.</code>, so the destination's parent folder is mounted and the copy goes to the exact name.</li>
+</ul>
+
+<h3 id="s4-8">4.8 Utilities <span class="ref">util.go</span></h3>
+<ul>
+  <li><strong><code>run</code></strong>: runs, captures stdout (trimmed), and on error includes command, arguments and stderr in the message. Used for commands whose output <code>bati</code> needs to read.</li>
+  <li><strong><code>runLoud</code></strong>: forwards stdout and stderr to <code>os.Stderr</code>. Used for slow steps (build, stop, copy), so the user sees progress while stdout stays clean for the final output.</li>
+  <li><strong><code>slugify</code></strong>: lowercase; anything that isn't <code>[a-z0-9_-]</code> becomes <code>-</code>; edges trimmed. <code>"Example-feat/Login UI"</code> → <code>example-feat-login-ui</code>: valid both as a Compose project and a folder name, even with branches like <code>feat/x</code>.</li>
+  <li><strong><code>excludeFile</code></strong>: finds <code>info/exclude</code> via <code>git rev-parse --git-path</code> (in the <em>common dir</em>, shared by all worktrees), is idempotent (doesn't duplicate the line) and adds a newline if the file doesn't end with one.</li>
+</ul>
+
+<!-- ======================= 5 ======================= -->
+<div class="sec-head" id="s5"><div class="num">05</div><h2><code>bati rm</code> and <code>bati ports</code></h2></div>
+
+<h3><code>bati rm &lt;worktree&gt;</code> <span class="ref">rm.go</span></h3>
+<ol>
+  <li>Resolves the worktree root and the absolute <code>--git-common-dir</code>.</li>
+  <li><strong>Safeguard 1:</strong> if the common dir's parent is the worktree itself, this is the main checkout → refuse.</li>
+  <li><code>docker compose down -v --remove-orphans --rmi local</code>: the project's containers, networks, volumes and locally built images. Pulled images (<code>postgres</code>, <code>redis</code>) stay, since everyone shares them.</li>
+  <li><strong>Safeguard 2:</strong> <code>git worktree remove</code> <em>without</em> <code>--force</code>, run from the main repo. If the agent has uncommitted changes the command fails and nothing is lost.</li>
+</ol>
+<p>The branch is not deleted (<code>git branch -D</code> stays an explicit user choice).</p>
+<div class="callout warn"><span class="lbl">Order of operations</span><p>The stack (volumes included) is destroyed <em>before</em> git checks for uncommitted changes. If <code>worktree remove</code> refuses, the code is safe but that worktree's Docker data is already gone. Fine for dev data; worth knowing.</p></div>
+
+<h3><code>bati ports &lt;worktree&gt;</code> <span class="ref">ports.go:17-31</span></h3>
+<p>Re-reads the worktree's resolved config (override included, since Compose loads it automatically) and prints <code>service container-port host:port</code>, sorted. Because it reads the config rather than container state, it works even when the stack is stopped. <code>cmp.Or</code> supplies defaults: <code>0.0.0.0</code> when host_ip is missing, and an explicit note for ephemeral ports. The space-separated columns are easy to feed to <code>awk</code>, as the README shows.</p>
+
+<!-- ======================= 6 ======================= -->
+<div class="sec-head" id="s6"><div class="num">06</div><h2>Tests</h2></div>
+<p><code>go test ./...</code> covers the parts that are pure logic or need only git; the ones that need Docker are not covered.</p>
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>test</th><th>what it pins down</th></tr></thead>
+    <tbody>
+      <tr><td><code>TestRenderOverrideRoundTripsPorts</code></td><td>The exact YAML output (order, quoting, <code>!override</code>, extra volumes) and that <code>publishedRe</code> reads back the same ports that were written.</td></tr>
+      <tr><td><code>TestIgnoredUnder</code></td><td>On a real git repo in <code>TempDir</code>: an ignored folder next to a tracked <code>.gitkeep</code>, an ignored single file, an untracked file (warning only), a modified tracked file (skipped), a single-file bind, a bind outside the repo.</td></tr>
+      <tr><td><code>TestPickPortAvoidsUsed</code></td><td>20 calls with the same seed force the collision path: all ports distinct, in range, marked as used. Plus determinism: empty state + same seed = same port.</td></tr>
+      <tr><td><code>TestSlugify</code></td><td>Uppercase, slashes and spaces.</td></tr>
+    </tbody>
+  </table>
+</div>
+<p>Not covered by automated tests: <code>cmdNew</code> end to end, <code>sourceVolumes</code>, <code>snapshot</code>, <code>cmdRm</code>. They need a Docker daemon; the <code>example/</code> folder (Express + Postgres + Redis + uploads on a bind mount) is the manual test bed.</p>
+
+<!-- ======================= 7 ======================= -->
+<div class="sec-head" id="s7"><div class="num">07</div><h2>Limitations and rough edges</h2></div>
+<p>Limitations listed in the README:</p>
+<ul>
+  <li><strong>Full copy</strong> of every volume: fast with dev data, slow with large datasets (possible next step: copy-on-write with overlayfs).</li>
+  <li>A bind on the repo root (<code>.:/app</code>) copies <em>every</em> ignored path, <code>node_modules</code> included.</li>
+  <li><code>external</code> volumes and binds outside the repo stay shared (with a warning).</li>
+  <li>Existing override file → error, no merging.</li>
+  <li>Port ranges are not supported.</li>
+  <li>Two <code>bati new</code> running in parallel can pick the same port: there's no lock between <code>isFree</code> and writing the override.</li>
+</ul>
+<p>Rough edges not yet listed in the README:</p>
+<div class="callout warn"><span class="lbl">No rollback after <code>git worktree add</code></span><p>The worktree is created at <code>new.go:33</code>, but several checks that can fail come after it: port ranges (<code>new.go:51</code>), an existing override (<code>new.go:84</code>), <code>compose create</code>, the copy. In those cases a half-built worktree is left behind, to be cleaned up with <code>bati rm</code> or <code>git worktree remove</code>. The port-range check could move before creation, since it depends only on <code>scfg</code>.</p></div>
+<div class="callout"><span class="lbl info">Source downtime</span><p>The source's stateful services stay stopped for the whole copy, which grows with data size. It's the price of consistency.</p></div>
+
+</div><!-- /main -->
+</div><!-- /wrap -->
+
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  import elkLayouts from 'https://cdn.jsdelivr.net/npm/@mermaid-js/layout-elk/dist/mermaid-layout-elk.esm.min.mjs';
+
+  const config = { fitPadding: 24, minHeight: 360, maxHeightPx: 960, maxHeightVh: 0.84, maxInitialZoom: 1, minZoom: 0.08, maxZoom: 6.5, zoomStep: 0.14, readabilityFloor: 0.58 };
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  let activeDrag = null;
+  addEventListener('mousemove', (e) => activeDrag?.onMove(e));
+  addEventListener('mouseup', () => { activeDrag?.onEnd(); activeDrag = null; });
+
+  const isDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  mermaid.registerLayoutLoaders(elkLayouts);
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'base',
+    look: 'classic',
+    layout: 'elk',
+    themeVariables: {
+      fontFamily: "'IBM Plex Sans', 'Segoe UI', sans-serif",
+      fontSize: '15px',
+      primaryColor: isDark ? '#2a2418' : '#f6ead4',
+      primaryBorderColor: isDark ? '#e3a647' : '#a8620c',
+      primaryTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      secondaryColor: isDark ? '#173024' : '#dcefe3',
+      secondaryBorderColor: isDark ? '#74c495' : '#2d7a52',
+      secondaryTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      tertiaryColor: isDark ? '#16201c' : '#fffdf6',
+      tertiaryBorderColor: isDark ? '#7cb0de' : '#2a659a',
+      tertiaryTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      lineColor: isDark ? '#91a89d' : '#55675e',
+      noteBkgColor: isDark ? '#1d2924' : '#ebe9df',
+      noteTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      noteBorderColor: isDark ? '#7cb0de' : '#2a659a',
+      actorBkg: isDark ? '#2a2418' : '#f6ead4',
+      actorBorder: isDark ? '#e3a647' : '#a8620c',
+      actorTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      signalColor: isDark ? '#dbe7e0' : '#1b2923',
+      signalTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      labelBoxBkgColor: isDark ? '#16201c' : '#fffdf6',
+      labelBoxBorderColor: isDark ? '#7cb0de' : '#2a659a',
+      loopTextColor: isDark ? '#dbe7e0' : '#1b2923',
+      edgeLabelBackground: isDark ? '#16201c' : '#fffdf6'
+    }
+  });
+
+  function initDiagram(shell) {
+    const wrap = shell.querySelector('.mermaid-wrap');
+    const viewport = shell.querySelector('.mermaid-viewport');
+    const canvas = shell.querySelector('.mermaid-canvas');
+    const source = shell.querySelector('.diagram-source');
+    const label = shell.querySelector('.zoom-label');
+    let zoom = 1, fitMode = 'contain', panX = 0, panY = 0, svgW = 0, svgH = 0, sx = 0, sy = 0, spx = 0, spy = 0;
+
+    function constrainPan() {
+      const vpW = viewport.clientWidth, vpH = viewport.clientHeight, rW = svgW * zoom, rH = svgH * zoom, pad = config.fitPadding;
+      panX = (rW + pad * 2 <= vpW) ? (vpW - rW) / 2 : clamp(panX, vpW - rW - pad, pad);
+      panY = (rH + pad * 2 <= vpH) ? (vpH - rH) / 2 : clamp(panY, vpH - rH - pad, pad);
+    }
+    function applyTransform() {
+      const svg = canvas.querySelector('svg');
+      if (!svg || !svgW) return;
+      constrainPan();
+      svg.style.width = (svgW * zoom) + 'px';
+      svg.style.height = (svgH * zoom) + 'px';
+      canvas.style.transform = `translate(${panX}px, ${panY}px)`;
+      label.textContent = Math.round(zoom * 100) + '%';
+    }
+    const canPan = () => svgW * zoom + config.fitPadding * 2 > viewport.clientWidth || svgH * zoom + config.fitPadding * 2 > viewport.clientHeight;
+    function fitDiagram() {
+      if (!svgW) return;
+      const aW = Math.max(80, viewport.clientWidth - config.fitPadding * 2);
+      const aH = Math.max(80, viewport.clientHeight - config.fitPadding * 2);
+      let z = Math.min(aW / svgW, aH / svgH);
+      if (z < config.readabilityFloor) z = (svgH / svgW >= viewport.clientHeight / Math.max(viewport.clientWidth, 1)) ? aW / svgW : aH / svgH;
+      zoom = clamp(z, config.minZoom, config.maxInitialZoom);
+      fitMode = 'fit';
+      panX = (viewport.clientWidth - svgW * zoom) / 2;
+      panY = (viewport.clientHeight - svgH * zoom) / 2;
+      applyTransform();
+    }
+    function setOneToOne() {
+      zoom = 1; panX = (viewport.clientWidth - svgW) / 2; panY = (viewport.clientHeight - svgH) / 2; applyTransform();
+    }
+    function zoomAround(factor, cx, cy) {
+      const next = clamp(zoom * factor, config.minZoom, config.maxZoom), ratio = next / zoom;
+      panX = cx - ratio * (cx - panX); panY = cy - ratio * (cy - panY); zoom = next; applyTransform();
+    }
+    function readSize(svg) {
+      let w = svg.viewBox?.baseVal?.width || parseFloat(svg.getAttribute('width')) || 0;
+      let h = svg.viewBox?.baseVal?.height || parseFloat(svg.getAttribute('height')) || 0;
+      if (!w) { const b = svg.getBBox(); w = b.width || 1000; h = b.height || 700; }
+      if (!svg.getAttribute('viewBox')) svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      return { w, h };
+    }
+    function setAdaptiveHeight() {
+      const usableW = Math.max(280, wrap.getBoundingClientRect().width - 2);
+      const idealH = (svgH / svgW) * usableW + config.fitPadding * 2;
+      const hardMax = Math.min(config.maxHeightPx, Math.max(config.minHeight + 40, Math.floor(innerHeight * config.maxHeightVh)));
+      wrap.style.height = Math.round(clamp(idealH, config.minHeight, hardMax)) + 'px';
+    }
+    function openInNewTab() {
+      const svg = canvas.querySelector('svg');
+      if (!svg) return;
+      const clone = svg.cloneNode(true);
+      clone.style.width = ''; clone.style.height = '';
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      const html = `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Diagram</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:${bg};padding:40px;box-sizing:border-box}svg{max-width:100%;max-height:90vh;height:auto}</style></head><body>${clone.outerHTML}</body></html>`;
+      open(URL.createObjectURL(new Blob([html], { type: 'text/html' })), '_blank');
+    }
+    async function render() {
+      try {
+        const id = 'd-' + Math.random().toString(36).slice(2, 9);
+        const { svg } = await mermaid.render(id, source.textContent.trim());
+        const parsed = new DOMParser().parseFromString(svg, 'text/html').body.querySelector('svg');
+        canvas.replaceChildren(document.adoptNode(parsed));
+        const node = canvas.querySelector('svg');
+        ({ w: svgW, h: svgH } = readSize(node));
+        node.removeAttribute('width'); node.removeAttribute('height');
+        node.style.maxWidth = 'none'; node.style.display = 'block';
+        setAdaptiveHeight(); fitDiagram();
+      } catch (err) {
+        console.error('Mermaid render failed:', err);
+        label.textContent = 'Error: ' + (err.message || 'render');
+      }
+    }
+    const actions = {
+      'zoom-in': () => zoomAround(1 + config.zoomStep, viewport.clientWidth / 2, viewport.clientHeight / 2),
+      'zoom-out': () => zoomAround(1 / (1 + config.zoomStep), viewport.clientWidth / 2, viewport.clientHeight / 2),
+      'zoom-fit': fitDiagram, 'zoom-one': setOneToOne, 'zoom-expand': openInNewTab
+    };
+    Object.entries(actions).forEach(([a, h]) => wrap.querySelector(`[data-action="${a}"]`)?.addEventListener('click', h));
+    viewport.addEventListener('dblclick', fitDiagram);
+    viewport.addEventListener('click', (e) => { if (e.detail === 1 && (e.metaKey || e.ctrlKey)) openInNewTab(); });
+    viewport.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const r = viewport.getBoundingClientRect();
+        zoomAround(e.deltaY < 0 ? 1 + config.zoomStep : 1 / (1 + config.zoomStep), e.clientX - r.left, e.clientY - r.top);
+      } else if (canPan()) { e.preventDefault(); panX -= e.deltaX; panY -= e.deltaY; applyTransform(); }
+    }, { passive: false });
+    viewport.addEventListener('mousedown', (e) => {
+      if (e.target.closest('.zoom-controls') || !canPan()) return;
+      wrap.classList.add('is-panning');
+      sx = e.clientX; sy = e.clientY; spx = panX; spy = panY; e.preventDefault();
+      activeDrag = { onMove: (ev) => { panX = spx + ev.clientX - sx; panY = spy + ev.clientY - sy; applyTransform(); }, onEnd: () => wrap.classList.remove('is-panning') };
+    });
+    new ResizeObserver(() => { if (svgW) { setAdaptiveHeight(); fitDiagram(); } }).observe(wrap);
+    render();
+  }
+  document.querySelectorAll('.diagram-shell').forEach(initDiagram);
+</script>
+
+<script>
+(function () {
+  const toc = document.getElementById('toc');
+  const links = toc.querySelectorAll('a');
+  const sections = [];
+  links.forEach((link) => {
+    const el = document.getElementById(link.getAttribute('href').slice(1));
+    if (el) sections.push({ el, link });
+  });
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      const match = sections.find((s) => s.el === entry.target);
+      if (!match) return;
+      links.forEach((l) => l.classList.remove('active'));
+      match.link.classList.add('active');
+      if (window.innerWidth <= 1000) match.link.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    });
+  }, { rootMargin: '-10% 0px -80% 0px' });
+  sections.forEach((s) => observer.observe(s.el));
+  links.forEach((link) => link.addEventListener('click', (e) => {
+    e.preventDefault();
+    const id = link.getAttribute('href').slice(1);
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      try { history.replaceState(null, '', '#' + id); } catch (_) { /* file:// null origin */ }
+    }
+  }));
+})();
+</script>
+</body>
+</html>

@@ -97,6 +97,8 @@ Stops and removes the containers, networks, volumes and locally built images (`d
 
 ## How it works
 
+Illustrated walkthrough with diagrams: <https://brainrepo.github.io/bati/>
+
 1. **Reads the compose file** with `docker compose config --format json`. Compose does the parsing, interpolation and path resolution itself.
 2. **Finds the source volumes** for each service and mount path: named volumes from the config, anonymous ones (for example Redis `/data`, declared by the image) from `docker inspect` on the existing containers.
    For bind mounts inside the repo, it lists the git-ignored files and directories under the bind path with `git status --ignored`. Those are the ones git doesn't put in a new worktree.
